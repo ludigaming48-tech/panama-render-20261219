@@ -1,0 +1,26 @@
+name: render-panama
+on: [push, workflow_dispatch]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seg: [0,1,2,3,4,5,6,7,8,9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20, cache: npm}
+      - run: npm ci
+      - name: render segment
+        run: |
+          mkdir -p out
+          START=$(( ${{ matrix.seg }} * 178 ))
+          END=$(( START + 177 ))
+          if [ $END -gt 1779 ]; then END=1779; fi
+          echo "frames $START-$END"
+          VIDEO=10_canal REMOTION_LOOK=full npx remotion render src/index.ts Video out/seg-${{ matrix.seg }}.mp4 --frames=$START-$END --codec=h264 --concurrency=4 --timeout=300000 --gl=swangle --muted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seg-${{ matrix.seg }}
+          path: out/seg-${{ matrix.seg }}.mp4

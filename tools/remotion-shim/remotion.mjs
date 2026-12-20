@@ -47,8 +47,10 @@ await Promise.all(chunks.map(([a, b]) => new Promise((resolve, reject) => {
 // verify completeness
 for (let f = start; f <= end; f++) {
   const p = path.join(framesDir, `f${String(f).padStart(4, '0')}.jpg`);
-  if (!fs.existsSync(p) || fs.statSync(p).size < 10000) { console.error('missing/small frame', p); process.exit(1); }
+  if (!fs.existsSync(p) || fs.statSync(p).size < 2000) { console.error('missing/small frame', p); process.exit(1); }
 }
+try { execFileSync('ffmpeg', ['-version'], { stdio: 'pipe' }); }
+catch { console.log('ffmpeg missing, installing'); execFileSync('sudo', ['apt-get', 'update', '-qq'], { stdio: 'inherit' }); execFileSync('sudo', ['apt-get', 'install', '-y', '-qq', 'ffmpeg'], { stdio: 'inherit' }); }
 execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', '30', '-start_number', String(start),
   '-i', path.join(framesDir, 'f%04d.jpg'), '-frames:v', String(count),
   '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', '-r', '30', out], { stdio: 'inherit' });

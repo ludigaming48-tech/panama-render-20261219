@@ -55,3 +55,20 @@ execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', '30', '-start_number'
   '-i', path.join(framesDir, 'f%04d.jpg'), '-frames:v', String(count),
   '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', '-r', '30', out], { stdio: 'inherit' });
 console.log('done', out, fs.statSync(out).size, 'bytes');
+
+// Publish segment to its own branch so it can be fetched via raw.githubusercontent
+// (nightly.link artifact proxy is returning 500).
+try {
+  const segName = path.basename(out, '.mp4');
+  const branch = `emu-${segName}`;
+  const git = (a) => execFileSync('git', a, { stdio: 'inherit' });
+  git(['config', 'user.email', 'render@local']);
+  git(['config', 'user.name', 'render']);
+  git(['checkout', '--orphan', branch]);
+  git(['rm', '-rf', '--cached', '.']);
+  fs.copyFileSync(out, `${segName}.mp4`);
+  git(['add', '-f', `${segName}.mp4`]);
+  git(['commit', '-m', `emu segment ${segName}`]);
+  git(['push', '-f', 'origin', branch]);
+  console.log('published branch', branch);
+} catch (e) { console.error('publish failed', e.message); process.exit(1); }

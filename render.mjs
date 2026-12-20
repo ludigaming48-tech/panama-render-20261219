@@ -1,17 +1,23 @@
-// One command for every system (no shell quirks with environment variables):
-//   npm run render -- 05_traffic full hd        -> out/05_traffic_full_hd.mp4   (1080x1920, Full light)
-//   npm run render -- 05_traffic lite preview   -> out/05_traffic_lite_preview.mp4 (540x960, quick look)
-// args: <video folder> <lite|full> <preview|hd>.  The checks (gates) run first; the render only starts when they PASS. Old files are never overwritten.
-import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync} from 'node:fs';
-const [video = '05_traffic', look = 'full', size = 'hd'] = process.argv.slice(2);
-if (!existsSync(`src/videos/${video}`)) { console.error(`No such video folder: src/videos/${video}`); process.exit(1); }
-if (!['lite', 'full'].includes(look) || !['preview', 'hd'].includes(size)) { console.error('usage: npm run render -- <video> <lite|full> <preview|hd>'); process.exit(1); }
-const env = {...process.env, VIDEO: video, REMOTION_LOOK: look}, sh = process.platform === 'win32';
-const run = (cmd, args) => spawnSync(cmd, args, {stdio: 'inherit', env, shell: sh}).status;
-console.log(`== checks for ${video} ==`);
-if (run('npx', ['tsx', '--tsconfig', `src/videos/${video}/tsconfig.json`, 'src/engine/check/gates.ts']) !== 0) { console.error('CHECKS FAILED: not rendering. Send this window to Claude.'); process.exit(1); }
-mkdirSync('out', {recursive: true});
-let out = `out/${video}_${look}_${size}.mp4`; for (const x of 'bcdefghijk') { if (!existsSync(out)) break; out = `out/${video}_${look}_${size}_${x}.mp4`; }
-console.log(`== rendering ${out} (${size === 'hd' ? '1080x1920' : '540x960'}, ${look} light) ==`);
-process.exit(run('npx', ['remotion', 'render', 'src/index.ts', size === 'hd' ? 'Video' : 'Preview', out, '--codec', 'h264', '--concurrency=2', '--timeout=300000']) ?? 1);
+// usage: node render.mjs <outdir> <frames: "a-b" or "1,2,3"> [step] [quality]
+import { chromium } from 'playwright-core'; import http from 'http'; import fs from 'fs'; import path from 'path';
+const [,, outdir, spec, step = '1', qual = '0.96'] = process.argv;
+fs.mkdirSync(outdir, { recursive: true });
+let frames = [];
+for (const part of spec.split(',')) { if (part.includes('-')) { const [a, b] = part.split('-').map(Number); for (let f = a; f <= b; f += +step) frames.push(f); } else frames.push(+part); }
+const root = process.env.WEB || path.resolve('web');
+const srv = http.createServer((q, s) => { const p = path.join(root, decodeURIComponent(q.url.split('?')[0])); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'Content-Type': p.endsWith('.js') ? 'text/javascript' : 'text/html' }); fs.createReadStream(p).pipe(s); }).listen(0);
+await new Promise(r => srv.on('listening', r));
+const b = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const pg = await b.newPage({ viewport: { width: 1080, height: 1920 } });
+pg.on('console', m => console.log('PAGE', m.text())); pg.on('pageerror', e => console.log('ERR', e.message));
+await pg.goto(`http://localhost:${srv.address().port}/index.html${process.env.HASH||""}`);
+await pg.waitForFunction(() => window.ready || window.err, null, { timeout: 180000 });
+if (await pg.evaluate(() => window.err)) { console.log('page error'); process.exit(1); }
+const t0 = Date.now();
+for (const f of frames) {
+  if (process.env.RESUME && fs.existsSync(path.join(outdir, `f${String(f).padStart(4, '0')}.jpg`))) continue;
+  const d = await pg.evaluate(([f, q]) => { if (window.location.hash==="#nd") window.DEBUG_ND=1; if (window.location.hash==="#e") window.DEBUG_E=1; window.renderFrame(f); return document.getElementById('c').toDataURL('image/jpeg', q); }, [f, +qual]);
+  fs.writeFileSync(path.join(outdir, `f${String(f).padStart(4, '0')}.jpg`), Buffer.from(d.split(',')[1], 'base64'));
+}
+console.log(`done ${frames.length} frames, ${((Date.now() - t0) / frames.length / 1000).toFixed(2)} s/frame`);
+await b.close(); srv.close();
